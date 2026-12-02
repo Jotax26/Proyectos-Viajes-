@@ -23,6 +23,7 @@ import { PeriodComparator } from './components/PeriodComparator';
 import { ProjectBreakdownAndHeatmap } from './components/ProjectBreakdownAndHeatmap';
 import { DataTableSection } from './components/DataTableSection';
 import { ExcelSyncModal } from './components/ExcelSyncModal';
+import { AdminAuthModal } from './components/AdminAuthModal';
 import type { DatasetMetadata, FilterState, ProjectKey, TripRecord } from './types/trips';
 
 const INITIAL_FILTERS: FilterState = {
@@ -54,12 +55,16 @@ export const App: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<FilterState>(INITIAL_FILTERS);
   const [excelModalOpen, setExcelModalOpen] = useState(false);
+  const [adminAuthOpen, setAdminAuthOpen] = useState(false);
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [staticAdminUnlocked, setStaticAdminUnlocked] = useState(false);
   const [linkedHandle, setLinkedHandle] = useState<FileSystemHandleLike | null>(null);
   const [pendingLinkedHandle, setPendingLinkedHandle] = useState<FileSystemHandleLike | null>(null);
   const [isDark, setIsDark] = useState<boolean>(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
   );
+
+  const isAdmin = Boolean(adminToken) || staticAdminUnlocked;
 
   const loadDataset = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -159,6 +164,23 @@ export const App: React.FC = () => {
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [linkedHandle, datasetMeta.syncUrl, datasetMeta.syncOnPageLoad, loadDataset, handleApplyLocalRecords]);
+
+  // Open admin authentication via ?admin=1, #admin, or Ctrl+Shift+A
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('admin') === '1' || window.location.hash === '#admin') {
+      setAdminAuthOpen(true);
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setAdminAuthOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleToggleTheme = () => {
     setIsDark((prev) => {
@@ -283,15 +305,35 @@ export const App: React.FC = () => {
     [filteredRecords, activeProjects, projectsMeta]
   );
 
+  const handleAdminAuthenticated = useCallback((token: string | null) => {
+    if (token) {
+      setAdminToken(token);
+      setStaticAdminUnlocked(false);
+    } else {
+      setStaticAdminUnlocked(true);
+    }
+  }, []);
+
+  const handleLogoutAdmin = useCallback(() => {
+    setAdminToken(null);
+    setStaticAdminUnlocked(false);
+    setExcelModalOpen(false);
+  }, []);
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <Header
+        isAdmin={isAdmin}
+        isDark={isDark}
         canExport={!loading && filteredRecords.length > 0}
         onExportCsv={() => exportFilteredCsv(filteredRecords, activeProjects)}
+        onToggleTheme={handleToggleTheme}
+        onLogoutAdmin={handleLogoutAdmin}
       />
 
       {!loading && !error && (
         <FilterBar
+          isAdmin={isAdmin}
           filters={filters}
           projectsMeta={projectsMeta}
           datasetMeta={datasetMeta}
@@ -301,10 +343,8 @@ export const App: React.FC = () => {
           maxDate={maxDate}
           filteredCount={filteredRecords.length}
           totalViajes={totalViajes}
-          isDark={isDark}
           pendingLinkedFileName={pendingLinkedHandle?.name ?? null}
           onReconnectLinkedFile={() => void handleReconnectLinkedFile()}
-          onToggleTheme={handleToggleTheme}
           onOpenExcelModal={() => setExcelModalOpen(true)}
           onChangeFilters={handleChangeFilters}
           onResetFilters={handleResetFilters}
@@ -389,25 +429,42 @@ export const App: React.FC = () => {
       <footer className="mt-8 border-t border-slate-200 bg-white py-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
           <span>Control Viajes · Base operativa 2025–2026</span>
-          <span className="font-mono-num">
-            {records.length > 0
-              ? `Cobertura: ${records[0].formattedDate} – ${records[records.length - 1].formattedDate}`
-              : ''}
-          </span>
+          <div className="flex items-center gap-4">
+            <span className="font-mono-num">
+              {records.length > 0
+                ? `Cobertura: ${records[0].formattedDate} – ${records[records.length - 1].formattedDate}`
+                : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => (isAdmin ? handleLogoutAdmin() : setAdminAuthOpen(true))}
+              className="text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-300 transition-colors cursor-pointer"
+            >
+              {isAdmin ? 'Cerrar admin' : 'Administración'}
+            </button>
+          </div>
         </div>
       </footer>
 
-      <ExcelSyncModal
-        isOpen={excelModalOpen}
-        onClose={() => setExcelModalOpen(false)}
-        datasetMeta={datasetMeta}
-        adminToken={adminToken}
-        linkedHandle={linkedHandle}
-        onLinkedHandleChange={(h) => void handleLinkedHandleChange(h)}
-        onSetAdminToken={setAdminToken}
-        onApplyLocalRecords={handleApplyLocalRecords}
-        onServerDatasetUpdated={handleServerDatasetUpdated}
+      <AdminAuthModal
+        isOpen={adminAuthOpen}
+        onClose={() => setAdminAuthOpen(false)}
+        onAuthenticated={handleAdminAuthenticated}
       />
+
+      {isAdmin && (
+        <ExcelSyncModal
+          isOpen={excelModalOpen}
+          onClose={() => setExcelModalOpen(false)}
+          datasetMeta={datasetMeta}
+          adminToken={adminToken}
+          linkedHandle={linkedHandle}
+          onLinkedHandleChange={(h) => void handleLinkedHandleChange(h)}
+          onSetAdminToken={setAdminToken}
+          onApplyLocalRecords={handleApplyLocalRecords}
+          onServerDatasetUpdated={handleServerDatasetUpdated}
+        />
+      )}
     </div>
   );
 };

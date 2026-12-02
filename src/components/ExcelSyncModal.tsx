@@ -11,7 +11,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { formatNumberEs, parseExcelOrCsvFile } from '../data/tripsData';
+import {
+  fetchPublicSpreadsheetDirect,
+  formatNumberEs,
+  normalizePublicSpreadsheetUrl,
+  parseExcelOrCsvFile,
+  saveStaticSyncUrl,
+} from '../data/tripsData';
 import type { FileSystemHandleLike } from '../data/localHandleStore';
 import type { AuthStatus, DatasetMetadata, TripRecord } from '../types/trips';
 
@@ -66,6 +72,7 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
   });
   const [passcodeInput, setPasscodeInput] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [serverAvailable, setServerAvailable] = useState(true);
 
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
@@ -83,12 +90,20 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
     const headers: Record<string, string> = {};
     if (adminToken) headers.Authorization = `Bearer ${adminToken}`;
     fetch('/api/auth/status', { headers })
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        const ct = r.headers.get('content-type') || '';
+        if (!r.ok || !ct.includes('application/json')) {
+          setServerAvailable(false);
+          return null;
+        }
+        setServerAvailable(true);
+        return (await r.json()) as AuthStatus;
+      })
       .then((data: AuthStatus | null) => {
         if (data) setAuthStatus(data);
       })
       .catch(() => {
-        // Ignore if static-only
+        setServerAvailable(false);
       });
   }, [isOpen, adminToken, datasetMeta.syncUrl, datasetMeta.intervalMinutes, datasetMeta.syncOnPageLoad]);
 
@@ -267,8 +282,53 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
     }
   };
 
+  const handleSaveStaticUrlSync = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const cleaned = syncUrl.trim();
+      if (!cleaned) {
+        saveStaticSyncUrl('');
+        setFeedback({ type: 'ok', text: 'Enlace personalizado eliminado en este navegador.' });
+        return;
+      }
+      const normalized = normalizePublicSpreadsheetUrl(cleaned);
+      const records = await fetchPublicSpreadsheetDirect(normalized);
+      if (records.length === 0) {
+        throw new Error('No se encontraron columnas válidas (FECHA y proyectos) en ese enlace.');
+      }
+      saveStaticSyncUrl(normalized);
+      onServerDatasetUpdated(records, {
+        sourceName: 'Google Sheets (En vivo)',
+        updatedAt: new Date().toISOString(),
+        rowCount: records.length,
+        syncUrl: normalized,
+        intervalMinutes: 0,
+        syncOnPageLoad: true,
+        lastSyncStatus: 'ok',
+        lastSyncError: null,
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Sincronizado directamente en el navegador (${formatNumberEs(records.length)} días).`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'No se pudo leer el enlace desde el navegador.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveCloudSync = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!serverAvailable) {
+      await handleSaveStaticUrlSync(e);
+      return;
+    }
     if (!adminToken) return;
     setBusy(true);
     setFeedback(null);
@@ -315,6 +375,35 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
   };
 
   const handleSyncNow = async () => {
+    if (!serverAvailable && datasetMeta.syncUrl) {
+      setBusy(true);
+      setFeedback(null);
+      try {
+        const records = await fetchPublicSpreadsheetDirect(datasetMeta.syncUrl);
+        if (records.length === 0) throw new Error('Sin registros válidos en el enlace.');
+        onServerDatasetUpdated(records, {
+          ...datasetMeta,
+          sourceName: 'Google Sheets (En vivo)',
+          updatedAt: new Date().toISOString(),
+          rowCount: records.length,
+          lastSyncStatus: 'ok',
+          lastSyncError: null,
+        });
+        setFeedback({
+          type: 'ok',
+          text: `Datos actualizados (${formatNumberEs(records.length)} días).`,
+        });
+      } catch (err: unknown) {
+        setFeedback({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Error al sincronizar.',
+        });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     if (!adminToken) return;
     setBusy(true);
     setFeedback(null);
@@ -619,7 +708,7 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
                       Previsualizar solo aquí
                     </button>
 
-                    {authStatus.authenticated && (
+                    {serverAvailable && authStatus.authenticated && (
                       <button
                         type="button"
                         disabled={busy}
@@ -631,7 +720,7 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
                     )}
                   </div>
 
-                  {!authStatus.authenticated && renderAdminGate()}
+                  {serverAvailable && !authStatus.authenticated && renderAdminGate()}
                 </div>
               )}
             </div>
@@ -645,14 +734,19 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
                   Cómo automatizar la actualización sin subir archivos manualmente:
                 </p>
                 <p>
-                  1. Si usas <strong>Google Sheets</strong>: pega el enlace de tu hoja o usa <em>Archivo → Compartir → Publicar en la web (CSV o XLSX)</em>.
+                  1. Si usas <strong>Google Sheets</strong>: pega el enlace de tu hoja o usa <em>Archivo → Compartir → Publicar en la web (CSV)</em>.
                 </p>
                 <p>
                   2. Si tu archivo está en <strong>OneDrive, SharePoint o Dropbox</strong>: pega el enlace público de descarga directa del archivo <code className="font-mono-num">.xlsx</code>.
                 </p>
+                {!serverAvailable && (
+                  <p className="text-blue-700 dark:text-blue-300 pt-1">
+                    Modo estático activo (GitHub Pages): el enlace predeterminado de Google Sheets se consulta directo al abrir la página sin necesidad de servidor.
+                  </p>
+                )}
               </div>
 
-              {!authStatus.authenticated ? (
+              {serverAvailable && !authStatus.authenticated ? (
                 renderAdminGate()
               ) : (
                 <form onSubmit={handleSaveCloudSync} className="space-y-4">
@@ -780,8 +874,17 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
                   </button>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Al abrir la página publicada (mediante <strong>Share / Publish</strong> o despliegue en Cloud Run), cualquier visitante podrá consultar los KPIs, gráficos y filtros con actualización automática sin necesidad de abrir el editor de Google AI Studio.
+                  Al abrir la página publicada (mediante <strong>GitHub Pages</strong> gratis o <strong>Share / Publish</strong> en AI Studio), cualquier visitante podrá consultar los KPIs, gráficos y filtros leyendo los últimos datos de Google Sheets automáticamente al abrir la página.
                 </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/60 space-y-2 text-xs text-slate-600 dark:text-slate-300">
+                <p className="font-semibold text-slate-900 dark:text-white">
+                  Publicación gratuita en GitHub Pages (ya preconfigurada)
+                </p>
+                <p>1. Exporta o sube este proyecto a un repositorio de GitHub (botón de GitHub en AI Studio).</p>
+                <p>2. En tu repositorio ve a <strong>Settings → Pages</strong> y en <em>Source</em> elige <strong>GitHub Actions</strong>.</p>
+                <p>3. GitHub compilará la página automáticamente y te dará tu enlace público gratuito <code className="font-mono-num">https://usuario.github.io/repositorio/</code> conectado en vivo a tu Google Sheets.</p>
               </div>
             </div>
           )}

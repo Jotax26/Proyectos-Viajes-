@@ -1,5 +1,5 @@
 import React from 'react';
-import { Calendar, FileSpreadsheet, Filter, Moon, RefreshCw, RotateCcw, Sun } from 'lucide-react';
+import { Calendar, FileSpreadsheet, Filter, RefreshCw, RotateCcw } from 'lucide-react';
 import {
   MONTHS_LABEL_ES,
   WEEKDAYS_SHORT_ES,
@@ -8,6 +8,7 @@ import {
 import type { DatasetMetadata, FilterState, ProjectKey, ProjectMeta } from '../types/trips';
 
 interface FilterBarProps {
+  isAdmin: boolean;
   filters: FilterState;
   projectsMeta: ProjectMeta[];
   datasetMeta: DatasetMetadata;
@@ -17,16 +18,15 @@ interface FilterBarProps {
   maxDate: string;
   filteredCount: number;
   totalViajes: number;
-  isDark: boolean;
   pendingLinkedFileName: string | null;
   onReconnectLinkedFile: () => void;
-  onToggleTheme: () => void;
   onOpenExcelModal: () => void;
   onChangeFilters: (next: Partial<FilterState>) => void;
   onResetFilters: () => void;
 }
 
 export const FilterBar: React.FC<FilterBarProps> = ({
+  isAdmin,
   filters,
   projectsMeta,
   datasetMeta,
@@ -36,10 +36,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   maxDate,
   filteredCount,
   totalViajes,
-  isDark,
   pendingLinkedFileName,
   onReconnectLinkedFile,
-  onToggleTheme,
   onOpenExcelModal,
   onChangeFilters,
   onResetFilters,
@@ -74,7 +72,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
     >
       <div className="mx-auto max-w-[1440px] px-4 py-4 sm:px-6 lg:px-8 space-y-4">
-        {/* Top Row: Context + Time Filters + Theme/Excel/Reset */}
+        {/* Top Row: Context + Admin/Reset actions */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -84,11 +82,16 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               <span className="font-mono-num text-slate-500 dark:text-slate-400">
                 {formatNumberEs(filteredCount)} días · {formatNumberEs(totalViajes)} viajes
               </span>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 hidden sm:inline">·</span>
-              <span className="text-slate-500 dark:text-slate-400 hidden sm:inline font-mono-num">
-                Fuente: {datasetMeta.sourceName}
-                {formattedUpdatedTime ? ` · Act. ${formattedUpdatedTime}` : ''}
-              </span>
+              {formattedUpdatedTime && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 hidden sm:inline">·</span>
+                  <span className="text-slate-500 dark:text-slate-400 hidden sm:inline font-mono-num">
+                    {isAdmin
+                      ? `Fuente: ${datasetMeta.sourceName} · Act. ${formattedUpdatedTime}`
+                      : `Actualizado ${formattedUpdatedTime}`}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -104,7 +107,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               </button>
             )}
 
-            {pendingLinkedFileName && (
+            {isAdmin && pendingLinkedFileName && (
               <button
                 type="button"
                 onClick={onReconnectLinkedFile}
@@ -115,33 +118,16 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={onOpenExcelModal}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-900/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Actualizar Excel</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {isDark ? (
-                <>
-                  <Sun className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                  <span>Modo claro</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
-                  <span>Modo oscuro</span>
-                </>
-              )}
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenExcelModal}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-900/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Actualizar Excel</span>
+              </button>
+            )}
           </div>
         </div>
 

@@ -364,15 +364,93 @@ export async function parseExcelOrCsvFile(
   );
 }
 
+const STATIC_SYNC_URL_STORAGE_KEY = 'viajes.staticSyncUrl';
+
+export const DEFAULT_PUBLIC_SHEET_URL =
+  (typeof import.meta !== 'undefined' &&
+    typeof import.meta.env !== 'undefined' &&
+    typeof import.meta.env.VITE_SHEET_URL === 'string' &&
+    import.meta.env.VITE_SHEET_URL.trim()) ||
+  'https://docs.google.com/spreadsheets/d/e/2PACX-1vS90T6GP7XTrUf0R2nf4BX588-ogWeHQw5r_NO2fU5OwpExoqbDY9Yfa5zHhRs7l-I8r3Yv51Y4_Sla/pub?output=csv';
+
+export function normalizePublicSpreadsheetUrl(rawUrl: string): string {
+  const parsed = new URL(rawUrl.trim());
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Por seguridad, solo se permiten enlaces HTTPS.');
+  }
+  if (parsed.hostname === 'docs.google.com' && parsed.pathname.includes('/spreadsheets/d/')) {
+    const match = /\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/.exec(parsed.pathname);
+    if (match && !parsed.pathname.includes('/export') && !parsed.pathname.includes('/pub')) {
+      const sheetId = match[1];
+      const gidMatch = /gid=(\d+)/.exec(parsed.hash || parsed.search);
+      const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : '';
+      return `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv${gidParam}`;
+    }
+  }
+  return parsed.toString();
+}
+
+export function getSavedStaticSyncUrl(): string {
+  try {
+    const saved = localStorage.getItem(STATIC_SYNC_URL_STORAGE_KEY);
+    if (saved && saved.trim()) return saved.trim();
+  } catch {
+    // Ignore storage restrictions
+  }
+  return DEFAULT_PUBLIC_SHEET_URL;
+}
+
+export function saveStaticSyncUrl(url: string): void {
+  try {
+    const trimmed = url.trim();
+    if (trimmed) {
+      localStorage.setItem(STATIC_SYNC_URL_STORAGE_KEY, trimmed);
+    } else {
+      localStorage.removeItem(STATIC_SYNC_URL_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export async function fetchPublicSpreadsheetDirect(rawUrl: string): Promise<TripRecord[]> {
+  const normalized = normalizePublicSpreadsheetUrl(rawUrl);
+  const url = new URL(normalized);
+  url.searchParams.set('_ts', String(Date.now()));
+
+  const response = await fetch(url.toString(), { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`No se pudo consultar el enlace (${response.status}).`);
+  }
+
+  const buffer = await response.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const isZipXlsx = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+
+  if (isZipXlsx) {
+    const sheets = await readXlsxFile(buffer);
+    for (const sheet of sheets) {
+      const candidate = parseSpreadsheetRows(sheet.data);
+      if (candidate.length > 0) return candidate;
+    }
+    return [];
+  }
+
+  const csvText = new TextDecoder('utf-8').decode(bytes);
+  return parseTripsCsv(csvText);
+}
+
 export async function fetchTripsDataset(): Promise<{
   records: TripRecord[];
   meta: DatasetMetadata;
 }> {
+  // 1. Try Express backend API when running with server.ts
   try {
     const apiRes = await fetch(`/api/dataset?_ts=${Date.now()}`, {
       cache: 'no-store',
     });
-    if (apiRes.ok) {
+    const contentType = apiRes.headers.get('content-type') || '';
+    if (apiRes.ok && contentType.includes('application/json')) {
       const payload = (await apiRes.json()) as {
         records?: TripRecord[];
         meta?: DatasetMetadata;
@@ -382,9 +460,35 @@ export async function fetchTripsDataset(): Promise<{
       }
     }
   } catch {
-    // Fallback to static public asset when API is unavailable
+    // Fallback to direct public spreadsheet / static asset when backend API is unavailable
   }
 
+  // 2. Static hosting mode (e.g. GitHub Pages): fetch live from public Google Sheets CSV
+  const staticUrl = getSavedStaticSyncUrl();
+  if (staticUrl) {
+    try {
+      const liveRecords = await fetchPublicSpreadsheetDirect(staticUrl);
+      if (liveRecords.length > 0) {
+        return {
+          records: liveRecords,
+          meta: {
+            sourceName: 'Google Sheets (En vivo)',
+            updatedAt: new Date().toISOString(),
+            rowCount: liveRecords.length,
+            syncUrl: staticUrl,
+            intervalMinutes: 0,
+            syncOnPageLoad: true,
+            lastSyncStatus: 'ok',
+            lastSyncError: null,
+          },
+        };
+      }
+    } catch {
+      // Fallback to bundled CSV snapshot if remote sheet is unreachable
+    }
+  }
+
+  // 3. Offline / bundled snapshot fallback
   const response = await fetch(`./assets/aistudio/DATOS_7e459219?_ts=${Date.now()}`, {
     cache: 'no-store',
   });
@@ -399,7 +503,7 @@ export async function fetchTripsDataset(): Promise<{
       sourceName: 'DATOS_7e459219 (Base inicial)',
       updatedAt: new Date().toISOString(),
       rowCount: records.length,
-      syncUrl: '',
+      syncUrl: staticUrl,
       intervalMinutes: 0,
       syncOnPageLoad: true,
       lastSyncStatus: 'idle',
