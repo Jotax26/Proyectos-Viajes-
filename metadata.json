@@ -1,0 +1,6 @@
+{
+  "name": "Control de Viajes por Proyecto",
+  "description": "Dashboard analítico interactivo de viajes por proyecto con KPIs operativos, gráficos SVG responsivos, mapa de calor y comparativas por día, semana, mes y año.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
