@@ -138,7 +138,7 @@ export const PeriodComparator: React.FC<PeriodComparatorProps> = ({
         return { meta, valA, valB, diff, pct };
       })
       .filter((item) => item.valA > 0 || item.valB > 0)
-      .sort((a, b) => Math.max(b.valA, b.valB) - Math.max(a.valA, a.valB));
+      .sort((a, b) => (b.valA !== a.valA ? b.valA - a.valA : b.valB - a.valB));
   }, [rowsA, rowsB, activeProjects, projectsMeta]);
 
   const maxProjectVal = Math.max(
@@ -303,6 +303,23 @@ export const PeriodComparator: React.FC<PeriodComparatorProps> = ({
 
       {/* Project-by-project Paired Horizontal Bars */}
       <div className="mt-5 space-y-3">
+        {projectComparison.length > 0 && (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-center pb-2 border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <div className="sm:col-span-3">Proyecto (ordenado por Período A)</div>
+            <div className="sm:col-span-6 flex flex-wrap items-center gap-4">
+              <span className="inline-flex items-center gap-1.5 text-blue-700 dark:text-blue-400 font-semibold">
+                <span className="h-2 w-3 rounded-full bg-blue-600 dark:bg-blue-500" aria-hidden="true" />
+                <span>A: {labelA}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-semibold">
+                <span className="h-2 w-3 rounded-full bg-slate-400 dark:bg-slate-500" aria-hidden="true" />
+                <span>B: {labelB}</span>
+              </span>
+            </div>
+            <div className="sm:col-span-3 text-right">Diferencia (A − B)</div>
+          </div>
+        )}
+
         {projectComparison.length === 0 ? (
           <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
             No hay viajes registrados en los períodos seleccionados.
