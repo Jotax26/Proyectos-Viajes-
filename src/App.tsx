@@ -399,6 +399,7 @@ export const App: React.FC = () => {
               onSelectMonth={(month) => handleChangeFilters({ month })}
               onSelectWeek={(week) => handleChangeFilters({ week })}
               onSelectWeekday={(weekday) => handleChangeFilters({ weekday })}
+              onSelectDate={handleSelectDateFromHeatmap}
             />
 
             <PeriodComparator
